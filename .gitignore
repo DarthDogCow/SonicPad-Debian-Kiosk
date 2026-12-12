@@ -4,3 +4,5 @@ src/temp/
 src/prebuilt_kernel/
 src/out/
 src/shelltrap.log
+src/build.log
+src/wget-log*

@@ -79,7 +79,7 @@ echo "Done running second stage"
 start_spinner "Installing packages"
 {
     LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR apt update
-    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR apt install git net-tools build-essential locales openssh-server wget libssl-dev sudo network-manager systemd-timesyncd u-boot-tools -y
+    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR apt install net-tools locales openssh-server wget sudo network-manager systemd-timesyncd u-boot-tools -y
 } &> $SHELLTRAP
 stop_spinner
 
@@ -108,14 +108,12 @@ stop_spinner
 
 echo "Done creating rootfs"
 
-start_spinner "Installing Klipper, Moonraker, KlipperScreen"
+start_spinner "Installing HA kiosk (kiosk.sh)"
 {
-    cp -r scripts $ROOTFS_DIR/home/$L_USERNAME/
-    chmod +x $ROOTFS_DIR/home/$L_USERNAME/scripts/*.sh
-    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /bin/bash -c "echo '$L_USERNAME ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers"
-    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /bin/su -c "cd /home/$L_USERNAME/scripts && ./install_services.sh" - $L_USERNAME
-    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /bin/bash -c "sed -i '$ d' /etc/sudoers"
-    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /bin/bash -c "rm -rf /home/$L_USERNAME/scripts"
+    cp -r scripts/resources/brightness $ROOTFS_DIR/tmp/brightness
+    cp kiosk.sh $ROOTFS_DIR/tmp/kiosk.sh
+    LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /usr/bin/env WIFI_SSID="$WIFI_SSID" WIFI_PSK="$WIFI_PSK" KIOSK_OSK="$KIOSK_OSK" KIOSK_URL="$KIOSK_URL" /bin/bash /tmp/kiosk.sh $L_USERNAME
+    rm -rf $ROOTFS_DIR/tmp/kiosk.sh $ROOTFS_DIR/tmp/brightness
     LC_ALL=C LANGUAGE=C LANG=C chroot $ROOTFS_DIR /bin/bash -c "echo '$L_USERNAME ALL = NOPASSWD:/bin/brightness' >> /etc/sudoers"
 } &> $SHELLTRAP
 stop_spinner
