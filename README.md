@@ -1,7 +1,11 @@
 > **This fork builds a Home Assistant kiosk image (Debian 12 bookworm, Chromium,
 > on-screen keyboard) instead of Klipper.** See [docs/kiosk.md](docs/kiosk.md).
-> Everything below is the upstream README from
-> [Jpe230/SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian).
+>
+> **Thank you to [Jpe230](https://github.com/Jpe230)**, author of
+> [SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian), and to its
+> contributors. The kernel, board support, build and image-packing scripts, and
+> flashing docs all come from that project; this fork only swaps the payload.
+> Everything below is the upstream README.
 
 <p align="center">
   <a href="https://github.com/Jpe230/SonicPad-Debian/" title="SonicPad Logo">

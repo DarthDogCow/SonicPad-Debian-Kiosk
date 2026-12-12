@@ -116,3 +116,18 @@ text-field focus.
 
 The root filesystem is read-write. Shut down cleanly (`sudo shutdown -h now`); a hard
 power-off can corrupt it.
+
+## Thanks
+
+This kiosk build stands entirely on
+[SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian) by
+[Jpe230](https://github.com/Jpe230) and its contributors. That project did the hard
+part: getting Debian running on the Sonic Pad at all. The prebuilt arm64 kernel and
+modules, the board bring-up (`base_rootfs`: fs expansion, USB host, MMC LED, WiFi
+firmware), the rootfs build and image-packing scripts, and the flashing guide and tools
+are all theirs. Only the package list and the install step of `create_rootfs.sh`
+(plus `set -e` in `build.sh`) were changed here. Thank you!
+
+The brightness tool (`/bin/brightness`) comes from
+[Creality's Sonic Pad OS sources](https://github.com/CrealityTech/sonic_pad_os), as
+credited upstream.
