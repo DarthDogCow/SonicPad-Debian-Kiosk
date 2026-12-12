@@ -1,135 +1,131 @@
-> **This fork builds a Home Assistant kiosk image (Debian 12 bookworm, Chromium,
-> on-screen keyboard) instead of Klipper.** See [docs/kiosk.md](docs/kiosk.md).
->
-> **Thank you to [Jpe230](https://github.com/Jpe230)**, author of
-> [SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian), and to its
-> contributors. The kernel, board support, build and image-packing scripts, and
-> flashing docs all come from that project; this fork only swaps the payload.
-> Everything below is the upstream README.
+# SonicPad Debian Kiosk
 
-<p align="center">
-  <a href="https://github.com/Jpe230/SonicPad-Debian/" title="SonicPad Logo">
-    <img src="https://github.com/Jpe230/SonicPad-Debian/assets/6202305/ce559b28-9835-4447-809d-594a5bb70847" width="200px" alt="SonicPad Logo"/>
-  </a>
-</p>
-<h1 align="center">🌟 SonicPad Debian 🌟</h1>
-<p align="center">Port of Debian for the SonicPad (Allwinner R818)</p>
+Turn a Creality Sonic Pad into a dedicated Home Assistant wall panel (or any
+single-URL kiosk): Debian 12 bookworm on the Pad's Allwinner R818, booting straight
+into a full-screen Chromium dashboard with touch and an on-screen keyboard.
 
-<h2 align="center">🌐 Links 🌐</h2>
-<p align="center">
-    <a href="https://github.com/Jpe230/SonicPad-Debian/releases" title="Releases">📂 Releases</a>
-    ·
-    <a href="https://github.com/Jpe230/SonicPad-Debian/issues/new/choose" title="Report Bug/Request Feature">🐛 Got an issue</a>
-    .
-    <a href="https://github.com/Jpe230/SonicPad-Debian/pulls" title="PR">🚀 Contribute a new feature </a>
-</p>
+Based on [SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian) by
+[Jpe230](https://github.com/Jpe230); see [Credits](#credits). Unlike upstream, this
+build does **not** include Klipper, Moonraker or KlipperScreen. If you want a Klipper
+controller, use the upstream project.
 
-## 🚀 Features
+## Features
 
-Ready to go Debian 11 Bullseye Image for the SonicPad! Allows you to install the latest, unmodified, versions of software within the Klipper ecosystem.
+- Debian 12 bookworm, arm64, on the Pad's prebuilt vendor 4.9 kernel
+- Boots straight to your dashboard URL in Chromium (no desktop, no login prompt)
+- Touchscreen input, mouse cursor hidden
+- On-screen keyboard (Onboard) that pops up when a text field is focused; the page
+  resizes to stay visible above it (optional, `KIOSK_OSK=1`)
+- Screen blanking and DPMS disabled; backlight control via `sudo brightness`
+- WiFi profile baked in at build time (optional), WiFi power saving off
+- Debian security updates enabled, including Chromium
+- Small footprint: about 2.1 GB used of the Pad's 6.8 GB root partition
+- Settings in `/etc/default/kiosk` (URL, keyboard on/off, extra Chromium flags)
 
-The following packages are pre-installed:
+## Status
 
-- **Klipper: https://www.klipper3d.org/**
-- **Moonraker: https://moonraker.readthedocs.io/**
-- **KlipperScreen: https://klipperscreen.readthedocs.io/**
+Tested on one Sonic Pad: builds, flashes and boots to the Home Assistant login with
+working touch, keyboard, WiFi, NTP and Chromium's (setuid) sandbox. Not yet verified:
+the screen staying on over days, and performance with heavier dashboards (Chromium
+renders on the CPU; there is no usable GPU driver).
 
-## 🎚️ Prerequisites
+There are no prebuilt images: the image embeds your WiFi credentials and dashboard
+URL, so you build your own.
 
-- USB-A Male to USB-A Male Cable
-- A Windows/Linux/macOS device to flash the SonicPad
+## Prerequisites
 
-## 🛠️ Installation Steps
+- An x86_64 Debian/Ubuntu machine to build on (tested on Ubuntu 24.04), with ~12 GB
+  free disk space and sudo
+- A Windows machine or VM for PhoenixSuit (the documented flashing tool)
+- A USB-A male to USB-A male cable, and a pin to press the Pad's recessed button
 
-1. Download the latest [release image](https://github.com/Jpe230/SonicPad-Debian/releases)
+## Quick start
 
-2. Flash the Sonic Pad
+Full details, including flashing from a KVM/libvirt Windows VM, are in
+[docs/kiosk.md](docs/kiosk.md).
 
->Please refer to [`docs/flashing.md`](docs/flashing.md) for detailed instructions. 
+1. Edit `src/.config`: set `KIOSK_URL`, and optionally `WIFI_SSID`/`WIFI_PSK`.
+   Don't commit real credentials.
+2. Build, in two stages, from `src/`:
 
-3. Using KlipperScreen, configure your WIFI network and get the IP of the Pad
+   ```bash
+   cd src
+   sudo ./create_rootfs.sh 2>&1 | tee build.log
+   echo "exit=${PIPESTATUS[0]}"
+   sudo ./pack_img.sh 2>&1 | tee -a build.log
+   echo "exit=${PIPESTATUS[0]}"
+   ```
 
-4. SSH into the pad
+   Only run `pack_img.sh` if the first stage printed `exit=0`. The image is written
+   to `src/out/debian_r818_sonic_lcd_uart0.img`.
+3. Flash it with PhoenixSuit: see [docs/flashing.md](docs/flashing.md), plus the VM
+   notes in [docs/kiosk.md](docs/kiosk.md#flash).
+4. First boot takes a minute or two (it grows the root partition). The screen stays
+   black until the dashboard appears. Then:
 
-```bash
-ssh sonic@<your ip>
-```
+   ```bash
+   ssh sonic@<pad-ip>
+   passwd
+   ```
 
-> ℹ️ The default login password is: `pad` 
+   The default password is `pad`.
 
-5. (Optional) Configure SonicPad-Debian
-> Documentation for further configuration options can be found in the [`docs/` directory](docs/). 
+## Configuration after flashing
 
-> This is where documentation for accelerometer support, timezones, KIAUH, Fluidd, Crowsnest, and others is found. 
+Edit `/etc/default/kiosk` on the Pad, then apply with `sudo systemctl restart kiosk`:
 
+- `KIOSK_URL`: the page to show
+- `KIOSK_OSK`: `1` on-screen keyboard on, `0` off (plain fullscreen kiosk)
+- `KIOSK_EXTRA_FLAGS`: extra Chromium flags
 
-6. Configure Klipper! 😁
+Brightness: `sudo brightness -h`.
 
-**🎇 You are Ready to Go!**
+## Known limitations
 
-## ❗ Available Commands
+- No text console on the panel (the kernel has no framebuffer console): debug over SSH.
+- The kernel can't be changed, and lacks namespaces and seccomp. Userspace has to stay
+  on Debian 12 bookworm.
+- `systemd-update-utmp.service` shows as failed; it's harmless.
+- The root filesystem is read-write. **Shut down cleanly** with
+  `sudo shutdown -h now`; cutting the power can corrupt it.
 
-The prebuilt includes a CLI to control the brightness, to see its usage please run:
+## Repository layout
 
-```Bash
-sudo brightness -h
-```
+- [`src/kiosk.sh`](src/kiosk.sh): turns the base rootfs into the kiosk (runs in the
+  build chroot)
+- [`src/.config`](src/.config): build settings
+- [`src/create_rootfs.sh`](src/create_rootfs.sh), [`src/pack_img.sh`](src/pack_img.sh):
+  rootfs build and image packing (from upstream)
+- [`src/base_rootfs`](src/base_rootfs), [`src/archives`](src/archives): board files,
+  prebuilt kernel and packing tools (from upstream)
+- [`tools/fel-attach.sh`](tools/fel-attach.sh): keeps the Pad passed through to a
+  libvirt VM while flashing
+- [`docs/`](docs/): this fork's [kiosk guide](docs/kiosk.md) plus upstream's
+  [flashing guide](docs/flashing.md). Upstream's other docs (accelerometer, Klipper
+  extras) and the Klipper install scripts in `src/scripts` don't apply to this build.
+- [`DIY.md`](DIY.md): upstream's background on how the image is put together
 
-## 📂 Directory Structure
+## Disclaimer
 
-> [`src`](https://github.com/Jpe230/SonicPad-Debian/blob/main/src "src"): Scripts necessary to build a rootfs.
+This replaces the Pad's operating system, will certainly void your warranty, and isn't
+endorsed by Creality or by the upstream author. You do it at your own risk: no
+responsibility is taken for bricked devices. The stock firmware is available from
+[CrealityOfficial/Creality_Sonic_Pad_Firmware](https://github.com/CrealityOfficial/Creality_Sonic_Pad_Firmware/)
+if you want to go back.
 
-> [`src/prebuilt_kernel`](https://github.com/Jpe230/SonicPad-Debian/blob/main/src/prebuilt_kernel "src/prebuilt"): Prebuilt Kernel and tools necessary to pack the final image
+## Credits
 
-> [`src/base_rootfs`](https://github.com/Jpe230/SonicPad-Debian/blob/main/src/base_rootfs "src/base_rootfs"): Files that are needed to be copied to the built rootfs 
+- **[Jpe230](https://github.com/Jpe230)** and the contributors to
+  [SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian). Getting Debian running
+  on the Sonic Pad at all was their work: the kernel and modules, board bring-up, the
+  rootfs build and image-packing scripts, and the flashing guide and tools all come
+  from that project. Thank you!
+- The brightness tool comes from
+  [Creality's Sonic Pad OS sources](https://github.com/CrealityTech/sonic_pad_os), as
+  credited upstream.
+- [Chromium](https://www.chromium.org/), [Onboard](https://launchpad.net/onboard),
+  [Openbox](http://openbox.org/) and [Debian](https://www.debian.org/).
 
-> [`src/scripts`](https://github.com/Jpe230/SonicPad-Debian/blob/main/src/scripts "src/scripts"): Scripts to install Klipper, Moonraker, KlipperScreen
+## Licence
 
-❗Want to build your own rootfs? Please see the [DIY Section](https://github.com/Jpe230/SonicPad-Debian/blob/main/DIY.md)
-
-## 🎊 Future Updates
-
-- [x] ~~Idle timeout: Creality has a script to turn off the display after 2 min of inactivity~~ (Dont forget to change the screen timeout in KlipperScreen)
-
-- [x] ~~Replace the rootfs inside Tina SDK to avoid hacking the compiled img~~
-
-- [x] ~~Create a prebuilt images ready to be flash~~
-
-- [x] ~~Create a script to auto-mount a USB flashdrive to load `wpa_supplicant.conf`~~ Not needed
-
-## 🪲 Known bugs
-
-- Incorrect Interface shown in KlipperScreen
-
-- Current IP doesn't show in KlipperScreen
-
-## 👀 Disclaimers
-
-⚠️ It should be noted that the SonicPad-Debian firmware, unlike the stock firmware, uses a read/write filesystem. This means that, just like your computer at home, removing the power unexpectedly can damage your files. **Do not use the button on the side of the SonicPad to turn it off.** You must gracefully shutdown using a GUI or by issuing the `shutdown` or `restart` commands ⚠️
-
-## 🤝 Support
-
-- Contributions are most welcome!
-
-I'm not responsible for bricked devices, failed prints, etc. This is merely a place where I can share a personal project with the rest of the world.
-
-- YOU are choosing to make these modifications, by no means I'm forcing you to replace the OS of your pad.
-- The prebuilt image is provided "as-is"-- meaning, I don't plan to give it long-term support and bugs or errors aren't my responsibility.
-
-**Please take in mind that this will certainly void your warranty and is not endorsed by Creality in any way.**
-
-
-## 🪙 Credits
-
-- The scripts used for installing Klipper are based on the great work of [KIAUH](https://github.com/th33xitus/kiauh)
-
-- The CLI tool for controlling the brightness is taken from [Creality's repo](https://github.com/CrealityTech/sonic_pad_os)
-
-- Klipper: https://www.klipper3d.org/
-
-- Moonraker: https://moonraker.readthedocs.io/ 
-
-- KlipperScreen: https://klipperscreen.readthedocs.io/
-
-
-
+GPL-3.0, as upstream: see [LICENSE](LICENSE).
