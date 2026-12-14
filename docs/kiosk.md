@@ -13,8 +13,8 @@ Base: Debian 12 bookworm arm64 on the prebuilt Allwinner 4.9.191 kernel from ups
 Runs inside the build chroot in place of upstream's Klipper install step:
 
 - Board bring-up from upstream (`depmod_boot`, `expandfs`, `ledmmc`, `usbhost`
-  services, `/bin/brightness`), plus upstream's `display-sleep.service` for idle
-  blanking (below).
+  services, `/bin/brightness`). Upstream's `display-sleep.service` is not used; idle
+  blanking is `kiosk-idle.service` (below).
 - Adds `bookworm-security` and `bookworm-updates` (Chromium is patched there).
 - Keeps docs/man pages/foreign locales off the eMMC; no Recommends.
 - Xorg on fbdev (evdev + libinput), Chromium + `chromium-sandbox`.
@@ -25,22 +25,26 @@ Runs inside the build chroot in place of upstream's Klipper install step:
 - Volatile journal, `/tmp` on tmpfs.
 
 Settings after flashing: `/etc/default/kiosk` (URL, OSK on/off, extra Chromium flags,
-idle blanking), then `sudo systemctl restart kiosk display-sleep`.
+idle blanking), then `sudo systemctl restart kiosk kiosk-idle`.
 
 ### Idle blanking
 
-`KIOSK_BLANK_MINS` (default 30; 0 = never) sets X's DPMS off-timer. Upstream's
-`display-sleep.service` polls X every 2 s and switches the backlight off
-(`brightness -s 0`) when X reports the monitor Off, and back on when a touch wakes it.
-A drop-in (`display-sleep.service.d/kiosk.conf`) skips the service when blanking is
-off, because with DPMS disabled the script would switch the backlight off for good.
+`KIOSK_BLANK_MINS` (default 30; 0 = never) is handled by `kiosk-idle.service`
+(`/usr/local/bin/kiosk-idle`, a small Python script). It reads the touchscreen's input
+device (`gt9xxnew_ts`) directly, switches the backlight off (`brightness -s 0`) after
+that many minutes without a touch, and back on at the next touch. X itself never
+blanks (`xset -dpms`).
 
-Limitations:
+- **Works while video plays.** An earlier version used X's DPMS timer with upstream's
+  `display-sleep.service`, but Chromium suspends DPMS during playback, so a view with
+  a live camera feed never blanked. Reading the touchscreen avoids X and Chromium.
+- **The waking tap doesn't press anything.** While the backlight is off the script
+  grabs the device (`EVIOCGRAB`) until the finger lifts, so X never sees that touch.
+- Normal touches still reach X: every reader of an input device gets its own copy.
+- If the service stops or crashes, `ExecStopPost` switches the backlight back on.
 
-- **It doesn't blank while a page plays video** (e.g. a live camera card): Chromium
-  suspends the DPMS timer during playback. Tested: a camera view never blanked; a
-  view without video blanked on time.
-- The waking tap is also delivered to the page, so it may press whatever is under it.
+Tested on the Pad with a live camera view: off after 60 s (at `KIOSK_BLANK_MINS=1`),
+on with a tap, and the tap didn't press the button under it.
 
 ## Build
 

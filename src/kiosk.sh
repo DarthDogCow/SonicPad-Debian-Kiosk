@@ -49,33 +49,14 @@ ff02::2		ip6-allrouters
 EOF
 
 # depmod on boot, grow rootfs to fill p5 on first boot, MMC activity LED,
-# CAM port as USB host, and display-sleep: it polls X DPMS state every 2s and
-# switches the backlight to match (brightness -s 0/1), which is how idle
-# blanking (KIOSK_BLANK_MINS in /etc/default/kiosk) turns the panel off.
-for svc in depmod_boot:depmod_enable expandfs:expandfs_enable ledmmc:ledmmc_enable usbhost:usbhost_enable display-sleep:display-sleep; do
+# CAM port as USB host. NOT upstream's display-sleep: it switches the backlight
+# from X's DPMS state, but Chromium suspends the DPMS timer while video plays
+# (a live camera card never blanked), and with DPMS disabled it switches the
+# backlight off for good. Idle blanking is kiosk-idle.service (section 3).
+for svc in depmod_boot:depmod_enable expandfs:expandfs_enable ledmmc:ledmmc_enable usbhost:usbhost_enable; do
     chmod +x "/usr/local/bin/${svc#*:}.sh"
     systemctl enable "${svc%%:*}.service"
 done
-
-# display-sleep must only run while blanking is on: with DPMS disabled
-# (KIOSK_BLANK_MINS=0) xset prints no "Monitor is" line and the script would
-# switch the backlight off. Note: Chromium suspends the DPMS timer while video
-# plays (e.g. a live camera card), so the panel won't blank on such a view.
-mkdir -p /etc/systemd/system/display-sleep.service.d
-cat > /etc/systemd/system/display-sleep.service.d/kiosk.conf <<'EOF'
-# Kiosk drop-in for upstream display-sleep.service (backlight follows X DPMS).
-[Unit]
-After=kiosk.service
-
-[Service]
-# Only run when idle blanking is on. With DPMS disabled, xset prints no
-# "Monitor is" line and display-sleep.sh would switch the backlight off.
-ExecCondition=/bin/sh -c '. /etc/default/kiosk; [ "$${KIOSK_BLANK_MINS:-0}" -gt 0 ] 2>/dev/null'
-# The script echoes the state every 2s; keep it out of the journal.
-StandardOutput=null
-Restart=always
-RestartSec=5
-EOF
 
 # wpa_supplicant control socket for the netdev group (as upstream)
 mkdir -p /etc/wpa_supplicant
@@ -149,7 +130,9 @@ apt-get install -y \
     x11-xserver-utils \
     chromium \
     chromium-sandbox \
-    fonts-dejavu-core
+    fonts-dejavu-core \
+    python3-minimal
+# python3-minimal: for kiosk-idle (also pulled in by Onboard when KIOSK_OSK=1)
 # chromium-sandbox = setuid /usr/lib/chromium/chrome-sandbox. The vendor 4.9
 # kernel has no CONFIG_NAMESPACES and no CONFIG_SECCOMP, so this setuid helper
 # is the only sandbox Chromium can use (same setup that ran Chromium 120 on the
@@ -292,9 +275,9 @@ KIOSK_OSK=${OSK_INSTALLED}
 #                            cover it). Acceptable for a single-URL LAN kiosk.
 KIOSK_EXTRA_FLAGS="--enable-features=WebContentsForceDark"
 
-# Idle blanking: backlight off after this many minutes without input
-# (display-sleep.service follows X DPMS). 0 = never blank.
-# Doesn't trigger while a page plays video (Chromium suspends DPMS).
+# Idle blanking: backlight off after this many minutes without a touch, back on
+# at the next touch (which is swallowed, so it doesn't press anything).
+# 0 = never blank. Apply with: sudo systemctl restart kiosk-idle
 KIOSK_BLANK_MINS=30
 EOF
 
@@ -327,19 +310,12 @@ for _ in $(seq 90); do
     sleep 1
 done
 
-# No screensaver. Idle blanking via DPMS only: after KIOSK_BLANK_MINS of no
-# input, X marks the monitor Off and display-sleep.service switches the
-# backlight off (brightness -s 0); a touch turns it back on. 0 = never blank.
+# X never blanks: idle blanking is kiosk-idle.service, which reads the
+# touchscreen directly and switches the backlight (Chromium suspends X's DPMS
+# timer while video plays, so DPMS can't be relied on).
 xset s off
 xset s noblank
-BLANK_MINS="${KIOSK_BLANK_MINS:-0}"
-case "$BLANK_MINS" in ''|*[!0-9]*) BLANK_MINS=0 ;; esac
-if [ "$BLANK_MINS" -gt 0 ]; then
-    xset +dpms
-    xset dpms 0 0 $((BLANK_MINS * 60))
-else
-    xset -dpms
-fi
+xset -dpms
 
 # Stop Chromium showing "restore pages?" after a power cut
 PREFS="$HOME/.config/chromium/Default/Preferences"
@@ -429,6 +405,130 @@ WantedBy=multi-user.target
 EOF
 
 systemctl enable kiosk.service
+
+# Idle blanking: kiosk-idle reads the touchscreen's evdev device directly and
+# switches the backlight after KIOSK_BLANK_MINS without a touch. Independent of
+# X and Chromium (which suspends X's DPMS timer while video plays). The waking
+# touch is grabbed (EVIOCGRAB) so it never presses anything on the page.
+cat > /usr/local/bin/kiosk-idle <<'PYEOF'
+#!/usr/bin/python3
+"""kiosk-idle: switch the backlight off after KIOSK_BLANK_MINS minutes without a
+touch, and back on at the next touch.
+
+Reads the touchscreen's evdev device directly, so it works whatever X or Chromium
+do (Chromium suspends X's DPMS timer while video plays). Every reader of an evdev
+device gets its own copy of the events, so X still sees normal touches. While the
+backlight is off the device is grabbed (EVIOCGRAB), so the waking touch goes only
+to this script and never presses anything on the page.
+"""
+import fcntl
+import glob
+import os
+import select
+import subprocess
+import sys
+import time
+
+DEV_NAME = "gt9xxnew_ts"
+EVIOCGRAB = 0x40044590          # _IOW('E', 0x90, int)
+LIFT_QUIET = 0.3                # no events for this long = finger lifted
+
+
+def log(msg):
+    print(f"kiosk-idle: {msg}", flush=True)
+
+
+def blank_minutes():
+    try:
+        with open("/etc/default/kiosk") as f:
+            for line in f:
+                key, _, val = line.strip().partition("=")
+                if key == "KIOSK_BLANK_MINS":
+                    val = val.strip().strip("\"'")
+                    return int(val) if val.isdigit() else 0
+    except OSError:
+        pass
+    return 0
+
+
+def find_device():
+    for p in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        with open(p) as f:
+            if f.read().strip() == DEV_NAME:
+                return "/dev/input/" + p.split("/")[4]
+    sys.exit(f"kiosk-idle: no input device named {DEV_NAME}")
+
+
+def backlight(on):
+    subprocess.run(["/bin/brightness", "-s", "1" if on else "0"],
+                   stdout=subprocess.DEVNULL, check=False)
+
+
+def drain(fd):
+    while True:
+        try:
+            if not os.read(fd, 4096):
+                return
+        except BlockingIOError:
+            return
+
+
+def main():
+    mins = blank_minutes()
+    if mins <= 0:
+        log("KIOSK_BLANK_MINS is 0 - never blanking")
+        return
+    idle = mins * 60
+    dev = find_device()
+    fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+    log(f"watching {dev}, blank after {mins} min")
+    backlight(True)
+    last = time.monotonic()
+    while True:
+        remaining = idle - (time.monotonic() - last)
+        if remaining > 0:
+            if select.select([fd], [], [], remaining)[0]:
+                drain(fd)
+                last = time.monotonic()
+            continue
+        backlight(False)
+        log("idle - backlight off")
+        fcntl.ioctl(fd, EVIOCGRAB, 1)
+        try:
+            select.select([fd], [], [])                 # wait for a touch
+            while select.select([fd], [], [], LIFT_QUIET)[0]:
+                drain(fd)                               # swallow it until lift
+        finally:
+            fcntl.ioctl(fd, EVIOCGRAB, 0)
+        backlight(True)
+        log("touch - backlight on")
+        last = time.monotonic()
+
+
+if __name__ == "__main__":
+    main()
+PYEOF
+chmod 755 /usr/local/bin/kiosk-idle
+
+cat > /etc/systemd/system/kiosk-idle.service <<'EOF'
+[Unit]
+Description=Kiosk idle blanking (backlight off after KIOSK_BLANK_MINS without touch)
+After=kiosk.service
+
+[Service]
+# Skip entirely when blanking is off (KIOSK_BLANK_MINS=0 or unset)
+ExecCondition=/bin/sh -c '. /etc/default/kiosk; [ "$${KIOSK_BLANK_MINS:-0}" -gt 0 ] 2>/dev/null'
+ExecStart=/usr/local/bin/kiosk-idle
+# Never leave the panel dark if the service stops or crashes
+ExecStopPost=/bin/brightness -s 1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl enable kiosk-idle.service
 
 # ---------------------------------------------------------------------------
 # 4. WiFi (NetworkManager is in the base package list; driver + firmware come

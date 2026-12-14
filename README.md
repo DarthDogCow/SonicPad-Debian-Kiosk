@@ -17,7 +17,8 @@ controller, use the upstream project.
 - On-screen keyboard (Onboard) that pops up when a text field is focused; the page
   resizes to stay visible above it (optional, `KIOSK_OSK=1`)
 - Backlight switches off after 30 minutes without a touch (configurable, or never);
-  tap to wake. Not while a page plays video. Manual control via `sudo brightness`
+  tap to wake (the waking tap doesn't press anything). Works with video playing.
+  Manual control via `sudo brightness`
 - WiFi profile baked in at build time (optional), WiFi power saving off
 - Debian security updates enabled, including Chromium
 - Small footprint: about 2.1 GB used of the Pad's 6.8 GB root partition
@@ -74,13 +75,12 @@ Full details, including flashing from a KVM/libvirt Windows VM, are in
 ## Configuration after flashing
 
 Edit `/etc/default/kiosk` on the Pad, then apply with
-`sudo systemctl restart kiosk display-sleep`:
+`sudo systemctl restart kiosk kiosk-idle`:
 
 - `KIOSK_URL`: the page to show
 - `KIOSK_OSK`: `1` on-screen keyboard on, `0` off (plain fullscreen kiosk)
 - `KIOSK_BLANK_MINS`: minutes without a touch before the backlight goes off
-  (default 30, `0` = never). See [idle blanking](docs/kiosk.md#idle-blanking) for
-  limitations
+  (default 30, `0` = never). See [idle blanking](docs/kiosk.md#idle-blanking)
 - `KIOSK_EXTRA_FLAGS`: extra Chromium flags
 
 Brightness: `sudo brightness -h`.
