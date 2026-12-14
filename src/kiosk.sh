@@ -49,12 +49,33 @@ ff02::2		ip6-allrouters
 EOF
 
 # depmod on boot, grow rootfs to fill p5 on first boot, MMC activity LED,
-# CAM port as USB host. NOT display-sleep: it polls X DPMS state, and with
-# DPMS disabled (we want the screen always on) it would switch the backlight off.
-for svc in depmod_boot:depmod_enable expandfs:expandfs_enable ledmmc:ledmmc_enable usbhost:usbhost_enable; do
+# CAM port as USB host, and display-sleep: it polls X DPMS state every 2s and
+# switches the backlight to match (brightness -s 0/1), which is how idle
+# blanking (KIOSK_BLANK_MINS in /etc/default/kiosk) turns the panel off.
+for svc in depmod_boot:depmod_enable expandfs:expandfs_enable ledmmc:ledmmc_enable usbhost:usbhost_enable display-sleep:display-sleep; do
     chmod +x "/usr/local/bin/${svc#*:}.sh"
     systemctl enable "${svc%%:*}.service"
 done
+
+# display-sleep must only run while blanking is on: with DPMS disabled
+# (KIOSK_BLANK_MINS=0) xset prints no "Monitor is" line and the script would
+# switch the backlight off. Note: Chromium suspends the DPMS timer while video
+# plays (e.g. a live camera card), so the panel won't blank on such a view.
+mkdir -p /etc/systemd/system/display-sleep.service.d
+cat > /etc/systemd/system/display-sleep.service.d/kiosk.conf <<'EOF'
+# Kiosk drop-in for upstream display-sleep.service (backlight follows X DPMS).
+[Unit]
+After=kiosk.service
+
+[Service]
+# Only run when idle blanking is on. With DPMS disabled, xset prints no
+# "Monitor is" line and display-sleep.sh would switch the backlight off.
+ExecCondition=/bin/sh -c '. /etc/default/kiosk; [ "$${KIOSK_BLANK_MINS:-0}" -gt 0 ] 2>/dev/null'
+# The script echoes the state every 2s; keep it out of the journal.
+StandardOutput=null
+Restart=always
+RestartSec=5
+EOF
 
 # wpa_supplicant control socket for the netdev group (as upstream)
 mkdir -p /etc/wpa_supplicant
@@ -270,6 +291,11 @@ KIOSK_OSK=${OSK_INSTALLED}
 #                            seccomp; the setuid chromium-sandbox helper should
 #                            cover it). Acceptable for a single-URL LAN kiosk.
 KIOSK_EXTRA_FLAGS="--enable-features=WebContentsForceDark"
+
+# Idle blanking: backlight off after this many minutes without input
+# (display-sleep.service follows X DPMS). 0 = never blank.
+# Doesn't trigger while a page plays video (Chromium suspends DPMS).
+KIOSK_BLANK_MINS=30
 EOF
 
 cat > /usr/local/bin/kiosk-session <<'EOF'
@@ -301,10 +327,19 @@ for _ in $(seq 90); do
     sleep 1
 done
 
-# No screensaver / blanking (dim via /bin/brightness instead)
+# No screensaver. Idle blanking via DPMS only: after KIOSK_BLANK_MINS of no
+# input, X marks the monitor Off and display-sleep.service switches the
+# backlight off (brightness -s 0); a touch turns it back on. 0 = never blank.
 xset s off
 xset s noblank
-xset -dpms
+BLANK_MINS="${KIOSK_BLANK_MINS:-0}"
+case "$BLANK_MINS" in ''|*[!0-9]*) BLANK_MINS=0 ;; esac
+if [ "$BLANK_MINS" -gt 0 ]; then
+    xset +dpms
+    xset dpms 0 0 $((BLANK_MINS * 60))
+else
+    xset -dpms
+fi
 
 # Stop Chromium showing "restore pages?" after a power cut
 PREFS="$HOME/.config/chromium/Default/Preferences"

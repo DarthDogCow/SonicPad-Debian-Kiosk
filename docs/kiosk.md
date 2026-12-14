@@ -2,8 +2,8 @@
 
 This fork turns the Sonic Pad into a dedicated Home Assistant (or any single-URL)
 kiosk instead of a Klipper controller: it boots straight into a full-screen Chromium
-dashboard, with touch, WiFi, no screen blanking, and an on-screen keyboard that pops
-up on text fields. Klipper, Moonraker and KlipperScreen are not installed.
+dashboard, with touch, WiFi, idle backlight-off (tap to wake), and an on-screen
+keyboard that pops up on text fields. Klipper, Moonraker and KlipperScreen are not installed.
 
 Base: Debian 12 bookworm arm64 on the prebuilt Allwinner 4.9.191 kernel from upstream
 [Jpe230/SonicPad-Debian](https://github.com/Jpe230/SonicPad-Debian).
@@ -13,8 +13,8 @@ Base: Debian 12 bookworm arm64 on the prebuilt Allwinner 4.9.191 kernel from ups
 Runs inside the build chroot in place of upstream's Klipper install step:
 
 - Board bring-up from upstream (`depmod_boot`, `expandfs`, `ledmmc`, `usbhost`
-  services, `/bin/brightness`). `display-sleep.service` is deliberately not enabled:
-  with DPMS off it would switch the backlight off.
+  services, `/bin/brightness`), plus upstream's `display-sleep.service` for idle
+  blanking (below).
 - Adds `bookworm-security` and `bookworm-updates` (Chromium is patched there).
 - Keeps docs/man pages/foreign locales off the eMMC; no Recommends.
 - Xorg on fbdev (evdev + libinput), Chromium + `chromium-sandbox`.
@@ -24,8 +24,23 @@ Runs inside the build chroot in place of upstream's Klipper install step:
 - WiFi via a NetworkManager keyfile (optional), powersave off.
 - Volatile journal, `/tmp` on tmpfs.
 
-Settings after flashing: `/etc/default/kiosk` (URL, OSK on/off, extra Chromium flags),
-then `sudo systemctl restart kiosk`.
+Settings after flashing: `/etc/default/kiosk` (URL, OSK on/off, extra Chromium flags,
+idle blanking), then `sudo systemctl restart kiosk display-sleep`.
+
+### Idle blanking
+
+`KIOSK_BLANK_MINS` (default 30; 0 = never) sets X's DPMS off-timer. Upstream's
+`display-sleep.service` polls X every 2 s and switches the backlight off
+(`brightness -s 0`) when X reports the monitor Off, and back on when a touch wakes it.
+A drop-in (`display-sleep.service.d/kiosk.conf`) skips the service when blanking is
+off, because with DPMS disabled the script would switch the backlight off for good.
+
+Limitations:
+
+- **It doesn't blank while a page plays video** (e.g. a live camera card): Chromium
+  suspends the DPMS timer during playback. Tested: a camera view never blanked; a
+  view without video blanked on time.
+- The waking tap is also delivered to the page, so it may press whatever is under it.
 
 ## Build
 

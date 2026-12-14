@@ -16,7 +16,8 @@ controller, use the upstream project.
 - Touchscreen input, mouse cursor hidden
 - On-screen keyboard (Onboard) that pops up when a text field is focused; the page
   resizes to stay visible above it (optional, `KIOSK_OSK=1`)
-- Screen blanking and DPMS disabled; backlight control via `sudo brightness`
+- Backlight switches off after 30 minutes without a touch (configurable, or never);
+  tap to wake. Not while a page plays video. Manual control via `sudo brightness`
 - WiFi profile baked in at build time (optional), WiFi power saving off
 - Debian security updates enabled, including Chromium
 - Small footprint: about 2.1 GB used of the Pad's 6.8 GB root partition
@@ -25,9 +26,9 @@ controller, use the upstream project.
 ## Status
 
 Tested on one Sonic Pad: builds, flashes and boots to the Home Assistant login with
-working touch, keyboard, WiFi, NTP and Chromium's (setuid) sandbox. Not yet verified:
-the screen staying on over days, and performance with heavier dashboards (Chromium
-renders on the CPU; there is no usable GPU driver).
+working touch, keyboard, WiFi, NTP, idle blanking and Chromium's (setuid) sandbox.
+Not yet verified: long-term stability over days, and performance with heavier
+dashboards (Chromium renders on the CPU; there is no usable GPU driver).
 
 There are no prebuilt images: the image embeds your WiFi credentials and dashboard
 URL, so you build your own.
@@ -72,10 +73,14 @@ Full details, including flashing from a KVM/libvirt Windows VM, are in
 
 ## Configuration after flashing
 
-Edit `/etc/default/kiosk` on the Pad, then apply with `sudo systemctl restart kiosk`:
+Edit `/etc/default/kiosk` on the Pad, then apply with
+`sudo systemctl restart kiosk display-sleep`:
 
 - `KIOSK_URL`: the page to show
 - `KIOSK_OSK`: `1` on-screen keyboard on, `0` off (plain fullscreen kiosk)
+- `KIOSK_BLANK_MINS`: minutes without a touch before the backlight goes off
+  (default 30, `0` = never). See [idle blanking](docs/kiosk.md#idle-blanking) for
+  limitations
 - `KIOSK_EXTRA_FLAGS`: extra Chromium flags
 
 Brightness: `sudo brightness -h`.
